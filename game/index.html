@@ -1,0 +1,859 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>像素星际战机</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; user-select: none; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #060912; display: flex; align-items: center; justify-content: center; font-family: "Microsoft YaHei", "PingFang SC", sans-serif; }
+#stage {
+  position: relative;
+  width: min(100vw, calc(100dvh * 9 / 16));
+  height: min(100dvh, calc(100vw * 16 / 9));
+  background: #080c18;
+  border: 2px solid #23405c;
+  overflow: hidden;
+}
+canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; touch-action: none; }
+.overlay {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: rgba(6, 10, 22, 0.88); color: #e6f4ff; padding: 24px; text-align: center; gap: 14px;
+}
+.overlay.hidden { display: none; }
+.title { font-size: 30px; font-weight: 700; letter-spacing: 3px; color: #5ce1e6; text-shadow: 3px 3px 0 #173b57; }
+.subtitle { font-size: 13px; color: #ffd166; letter-spacing: 1px; }
+.panel { width: 100%; max-width: 290px; border: 2px solid #23405c; background: #0d1628; padding: 14px; text-align: left; font-size: 12px; line-height: 1.9; color: #b9d4e8; }
+.panel b { color: #e6f4ff; }
+.btn {
+  border: 2px solid #5ce1e6; background: #12324a; color: #e6f4ff; font-size: 15px; font-weight: 700;
+  padding: 10px 30px; cursor: pointer; letter-spacing: 2px; box-shadow: 3px 3px 0 #0a1b2b;
+}
+.btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #0a1b2b; }
+.stat-line { font-size: 14px; color: #cde6f7; }
+.stat-line b { color: #ffd166; }
+#topbar { position: absolute; top: 0; right: 0; display: flex; gap: 6px; padding: 6px; z-index: 5; }
+.icon-btn {
+  width: 28px; height: 28px; border: 1px solid #2d5273; background: rgba(10, 20, 36, 0.7);
+  color: #9fc4dc; font-size: 13px; cursor: pointer; display: flex; align-items: center; justify-content: center;
+}
+.record { font-size: 12px; color: #7fa6c2; }
+.newrec { color: #ffd166; font-weight: 700; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="game" width="360" height="640"></canvas>
+  <div id="topbar">
+    <button class="icon-btn" id="btnSound" title="声音">♪</button>
+    <button class="icon-btn" id="btnPause" title="暂停">Ⅱ</button>
+  </div>
+  <div class="overlay" id="startScreen">
+    <div class="title">像素星际战机</div>
+    <div class="subtitle">PIXEL STRIKE · 无尽模式</div>
+    <div class="panel">
+      <b>玩法</b><br>
+      · 战机自动开火，你只需走位<br>
+      · 每 10 秒从上方落下 <b>左 / 右两张强化卡</b><br>
+      · 战机<b>撞到哪张就升级哪项</b>，错过则作废<br>
+      · 强化含弹道 / 射速 / 伤害 / <b>溅射 / 追踪 / 激光</b> 等 11 种<br>
+      · 承受 3 次攻击后结算，敌人会越来越强<br>
+      <b>操控</b><br>
+      · 手机：按住屏幕拖动战机（无摇杆）<br>
+      · 电脑：WASD 或方向键移动，P 暂停
+    </div>
+    <button class="btn" id="btnStart">开始游戏</button>
+    <div class="record" id="startBest">最高分 000000</div>
+  </div>
+  <div class="overlay hidden" id="overScreen">
+    <div class="title" style="font-size:24px;">战斗结束</div>
+    <div class="stat-line">本局得分 <b id="overScore">0</b></div>
+    <div class="stat-line">存活时间 <b id="overTime">0s</b> · 击落 <b id="overKills">0</b></div>
+    <div class="stat-line">获得强化 <b id="overUps">0</b> 次</div>
+    <div class="record" id="overBest"></div>
+    <button class="btn" id="btnRestart">再来一局</button>
+  </div>
+  <div class="overlay hidden" id="pauseScreen">
+    <div class="title" style="font-size:24px;">已暂停</div>
+    <button class="btn" id="btnResume">继续战斗</button>
+    <button class="btn" id="btnToMenu" style="font-size:12px;padding:7px 18px;">返回标题</button>
+  </div>
+</div>
+<script>
+(() => {
+'use strict';
+const W = 360, H = 640;
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+const COL = {
+  bg: '#080c18', star: '#7ea3c4', starBright: '#cfe8ff', grid: '#122238',
+  pMain: '#4de0e8', pDark: '#1d70a8', pLight: '#e8ffff', flame1: '#ffd166', flame2: '#ff7b54',
+  pBullet: '#ffe66d', pCrit: '#ff9f43',
+  e1: '#ff5d73', e1d: '#8f2340', e2: '#ff9f43', e2d: '#a8541a', e3: '#c56cf0', e3d: '#6c2b9b',
+  eBullet: '#ff4d6d', eBulletCore: '#ffd6e0',
+  uiBg: '#0d1628', uiBorder: '#23405c', uiText: '#dceeff', uiMuted: '#7fa6c2',
+  upBg: '#0f2438', upBorder: '#5ce1e6', upText: '#e8f7ff', upGold: '#ffd166'
+};
+
+const SPR = {
+  player: [
+    '.....A.....',
+    '....ABA....',
+    '....ABA....',
+    '...AABAAA..',
+    '..AABBBAAA.',
+    '.AAABBBBAAA',
+    'AA.CBBBB.CA',
+    'A..CBBBB..A',
+    '...A.A.A...',
+    '..AA...AA..'
+  ],
+  flameA: [ '.F.G.', 'F.GGF', '.GF.G', '..F..' ],
+  flameB: [ '..G..', '.FGF.', 'F.G.F', '..F..' ],
+  small: [ '.E.....E.', '..EEEEE..', '.EEDDDEE.', 'EEDDDDEEE', 'EE.DDD.EE', '.E..E..E.' ],
+  mid: [ '...EEEEE...', '..EEDDDEE..', '.EEDDDDDEE.', 'EEDDDDDDEEE', 'EEDD.DDDEEE', '.EE..E..EE.', '..E.....E..' ],
+  elite: [ '....EEEEE....', '...EEDDDEE...', '..EEDDDDDEE..', '.EEDDDDDDEEE.', 'EEDDDDDDDDEEE', 'EEDD.DDD.DDEE', 'EED.......DEE', '.EE..E.E..EE.', '..E..E.E..E..' ],
+  boss: [
+    '.....EE.....EE.....',
+    '....EEEE...EEEE....',
+    '..EEEEDDEEEEDDEEEE..',
+    '.EEEDDDDDDDDDDDDEEE.',
+    'EEDDDDDDDDDDDDDDDDEE',
+    'EEDDDDDDDEEDDDDDDDEE',
+    'EEDDDDDEE..EEDDDDDEE',
+    'EE.DDDEE....EEDDDE.',
+    '..EE.EE..DD..EE.EE..',
+    '..E..E..D..D..E..E..',
+    '.......E....E.......'
+  ],
+  heart: [ '.XX.XX.', 'XXXXXXX', 'XXXXXXX', '.XXXXX.', '..XXX..', '...X...' ],
+  icons: {
+    multishot: [ 'X..X..X', 'XX.X.XX', '.XXXXX.', '..XXX..', '...X...', '...X...' ],
+    firerate:  [ '...XX..', '..XX...', '.XXXXX.', '...XX..', '..XX...', '.XX....' ],
+    damage:    [ '...X...', '..XXX..', '..XXX..', '.XXXXX.', '.XXXXX.', 'X..X..X' ],
+    pierce:    [ '...X...', '..XXX..', '.XXXXX.', '...X...', '...X...', '...X...' ],
+    speed:     [ 'X.....X', 'XX...XX', 'XXX.XXX', 'XXXXXXX', 'XXX.XXX', 'XX...XX' ],
+    crit:      [ '...X...', '.X.X.X.', '..XXX..', 'XXXXX..', '..XXX..', '.X.X.X.' ],
+    shield:    [ '.XXXXX.', 'XXXXXXX', 'XX...XX', 'XXXXXXX', '.XXXXX.', '..XXX..' ],
+    bulletspd: [ '..XX...', '.XXXX..', 'XXXXXX.', '.XXXX..', '..XX...', '...X...' ],
+    splash:    [ 'X..X..X', '.X.X.X.', '..XXX..', 'XXXXXXX', '..XXX..', '.X.X.X.' ],
+    homing:    [ '..XXX..', '.X...X.', 'X..X..X', 'X.XXX.X', '.X...X.', '..XXX..' ],
+    laser:     [ '.X.X.X.', '..XXX..', '..XXX..', '..XXX..', '..XXX..', '.X.X.X.' ]
+  }
+};
+
+function drawSprite(grid, pal, cx, cy, scale) {
+  const gw = Math.max(...grid.map(r => r.length)), gh = grid.length;
+  const x0 = Math.round(cx - gw * scale / 2), y0 = Math.round(cy - gh * scale / 2);
+  for (let r = 0; r < gh; r++) {
+    const row = grid[r], off = Math.floor((gw - row.length) / 2);
+    for (let c = 0; c < row.length; c++) {
+      const ch = row[c];
+      if (ch === '.' || !pal[ch]) continue;
+      ctx.fillStyle = pal[ch];
+      ctx.fillRect(x0 + (off + c) * scale, y0 + r * scale, scale, scale);
+    }
+  }
+  return { w: gw * scale, h: gh * scale };
+}
+
+const UPGRADES = [
+  { id: 'multishot', name: '弹道+1', desc: '弹道 +1', color: COL.pMain, max: 6, weight: 16, apply: p => { p.bulletCount = Math.min(7, p.bulletCount + 1); } },
+  { id: 'firerate', name: '射速+15%', desc: '射速 +15%', color: '#7bf1a8', max: 7, weight: 15, apply: p => { p.fireRate = Math.min(3.2, p.fireRate * 1.15); } },
+  { id: 'damage', name: '伤害+25%', desc: '伤害 +25%', color: COL.upGold, max: 99, weight: 15, apply: p => { p.damage *= 1.25; } },
+  { id: 'pierce', name: '穿透+1', desc: '子弹穿透 +1', color: '#c56cf0', max: 3, weight: 8, apply: p => { p.pierce += 1; } },
+  { id: 'speed', name: '移速+10%', desc: '移动速度 +10%', color: '#63d2ff', max: 5, weight: 9, apply: p => { p.speed *= 1.10; } },
+  { id: 'crit', name: '暴击+10%', desc: '暴击率 +10%', color: '#ff9f43', max: 5, weight: 9, apply: p => { p.crit = Math.min(0.6, p.crit + 0.10); } },
+  { id: 'shield', name: '护盾+1', desc: '护盾上限 +1 并回血', color: '#ff6b81', max: 2, weight: 7, apply: p => { p.shieldMax = Math.min(5, p.shieldMax + 1); p.shield = Math.min(p.shieldMax, p.shield + 1); } },
+  { id: 'bulletspd', name: '弹速+20%', desc: '子弹速度 +20%', color: '#a8e6cf', max: 4, weight: 8, apply: p => { p.bulletSpeed *= 1.20; } },
+  { id: 'splash', name: '溅射+1', desc: '命中范围爆炸溅射', color: '#ff8c5a', max: 3, weight: 10, apply: p => { p.splash += 1; } },
+  { id: 'homing', name: '追踪弹+1', desc: '子弹自动追踪敌人', color: '#9be7ff', max: 3, weight: 10, apply: p => { p.homing += 1; } },
+  { id: 'laser', name: '激光武器', desc: '解锁 / 强化贯穿激光', color: '#ff6bd6', max: 4, weight: 10, apply: p => { p.laser += 1; if (p.laser === 1) p.laserCd = 0.4; } }
+];
+
+let state = 'menu';
+let player, bullets, ebullets, enemies, particles, floaters, cards, stars, lasers, rings;
+let elapsed, score, kills, upgradesTaken, spawnTimer, upgradeTimer, bossIndex, boss, shake, flash, bossWarn;
+let levels = {};
+let best = 0;
+try { best = parseInt(localStorage.getItem('pixel_strike_best_v1') || '0', 10) || 0; } catch (e) {}
+
+const keys = {};
+let drag = null;
+let soundOn = true;
+let audioCtx = null;
+
+function initAudio() {
+  if (!audioCtx) {
+    try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+  }
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+}
+function tone(freq, dur, type, vol, endFreq) {
+  if (!soundOn || !audioCtx) return;
+  const t = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+  osc.type = type || 'square';
+  osc.frequency.setValueAtTime(freq, t);
+  if (endFreq) osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), t + dur);
+  gain.gain.setValueAtTime(vol, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  osc.connect(gain); gain.connect(audioCtx.destination);
+  osc.start(t); osc.stop(t + dur);
+}
+function noise(dur, vol) {
+  if (!soundOn || !audioCtx) return;
+  const len = Math.floor(audioCtx.sampleRate * dur);
+  const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = audioCtx.createBufferSource(), gain = audioCtx.createGain();
+  src.buffer = buf; gain.gain.value = vol;
+  src.connect(gain); gain.connect(audioCtx.destination);
+  src.start();
+}
+const sfx = {
+  shoot: () => tone(720, 0.035, 'square', 0.012, 480),
+  hit: () => tone(240, 0.03, 'triangle', 0.02, 160),
+  explode: () => { noise(0.16, 0.06); tone(150, 0.15, 'sawtooth', 0.03, 50); },
+  hurt: () => { noise(0.25, 0.09); tone(220, 0.28, 'sawtooth', 0.06, 70); },
+  upgrade: () => { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, 0.09, 'square', 0.035), i * 55)); },
+  boss: () => { tone(440, 0.2, 'sawtooth', 0.04, 330); setTimeout(() => tone(440, 0.2, 'sawtooth', 0.04, 330), 260); },
+  click: () => tone(600, 0.05, 'square', 0.03, 800),
+  laser: () => { tone(980, 0.22, 'sawtooth', 0.032, 300); tone(1440, 0.14, 'square', 0.012, 620); }
+};
+
+function makeStars() {
+  stars = [];
+  for (let i = 0; i < 70; i++) {
+    stars.push({ x: Math.floor(Math.random() * W), y: Math.floor(Math.random() * H), s: Math.random() < 0.25 ? 2 : 1, sp: 18 + Math.random() * 55, bright: Math.random() < 0.2 });
+  }
+}
+function reset() {
+  player = {
+    x: W / 2, y: H - 92, r: 8, speed: 250, shield: 3, shieldMax: 3,
+    bulletCount: 1, fireRate: 1, damage: 1, pierce: 0, crit: 0, bulletSpeed: 430,
+    splash: 0, homing: 0, laser: 0, laserCd: 0,
+    fireCd: 0, inv: 0, frame: 0
+  };
+  bullets = []; ebullets = []; enemies = []; particles = []; floaters = []; cards = []; lasers = []; rings = [];
+  elapsed = 0; score = 0; kills = 0; upgradesTaken = 0;
+  spawnTimer = 1.0; upgradeTimer = 0; bossIndex = 0; boss = null;
+  shake = 0; flash = 0; bossWarn = 0; levels = {};
+  makeStars();
+}
+function setState(s) {
+  state = s;
+  document.getElementById('startScreen').classList.toggle('hidden', s !== 'menu');
+  document.getElementById('overScreen').classList.toggle('hidden', s !== 'over');
+  document.getElementById('pauseScreen').classList.toggle('hidden', s !== 'paused');
+  document.getElementById('topbar').style.display = (s === 'playing' || s === 'paused') ? 'flex' : 'none';
+}
+function startGame() {
+  initAudio(); sfx.click(); reset(); setState('playing');
+  document.getElementById('startBest').textContent = '最高分 ' + String(best).padStart(6, '0');
+}
+function gameOver() {
+  sfx.explode(); setState('over');
+  const isNew = score > best;
+  if (isNew) {
+    best = score;
+    try { localStorage.setItem('pixel_strike_best_v1', String(best)); } catch (e) {}
+  }
+  document.getElementById('overScore').textContent = String(score);
+  document.getElementById('overTime').textContent = Math.floor(elapsed) + 's';
+  document.getElementById('overKills').textContent = String(kills);
+  document.getElementById('overUps').textContent = String(upgradesTaken);
+  document.getElementById('overBest').innerHTML = isNew ? '<span class="newrec">★ 新纪录！最高分 ' + best + '</span>' : '最高分 ' + best;
+}
+
+function addParticles(x, y, color, n, spd) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, v = (0.3 + Math.random() * 0.7) * spd;
+    particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.25 + Math.random() * 0.4, max: 0.65, c: color, s: Math.random() < 0.5 ? 2 : 3 });
+  }
+  if (particles.length > 260) particles.splice(0, particles.length - 260);
+}
+function floater(x, y, text, color) {
+  floaters.push({ x, y, text, c: color, life: 1.0 });
+}
+
+function spawnEnemy() {
+  const diff = 1 + elapsed / 60;
+  const r = Math.random();
+  let type = 'small';
+  if (elapsed > 18 && r > 0.62) type = 'mid';
+  if (elapsed > 42 && r > 0.86) type = 'elite';
+  const cfg = {
+    small: { hp: 2 + Math.floor(elapsed / 25), vy: 95 + elapsed * 0.45, score: 100, r: 12, fire: 0 },
+    mid:   { hp: 6 + Math.floor(elapsed / 11), vy: 62 + elapsed * 0.25, score: 250, r: 15, fire: 1.6 },
+    elite: { hp: 18 + Math.floor(elapsed / 5), vy: 44 + elapsed * 0.16, score: 500, r: 18, fire: 1.3 }
+  }[type];
+  enemies.push({
+    type, x: 26 + Math.random() * (W - 52), y: -30, hp: cfg.hp, maxHp: cfg.hp,
+    vy: cfg.vy, score: cfg.score, r: cfg.r, fireCd: cfg.fire ? 0.8 + Math.random() : 0,
+    baseX: 0, t: Math.random() * 10, flash: 0, id: Math.random()
+  });
+  if (type !== 'small') enemies[enemies.length - 1].baseX = enemies[enemies.length - 1].x;
+}
+function spawnBoss() {
+  bossIndex++;
+  const hp = 160 + (bossIndex - 1) * 140;
+  boss = { x: W / 2, y: -70, targetY: 108, hp, maxHp: hp, t: 0, fireCd: 1.2, phase: 0, flash: 0, r: 34 };
+  bossWarn = 2.0;
+  enemies = [];
+  sfx.boss();
+  floater(W / 2, 220, 'WARNING · BOSS', COL.e1);
+}
+function fireEnemyBullet(x, y, vx, vy, size, color) {
+  ebullets.push({ x, y, vx, vy, r: size / 2, size, c: color || COL.eBullet });
+}
+function rollUpgrades() {
+  let pool = UPGRADES.filter(u => (levels[u.id] || 0) < u.max);
+  if (pool.length < 2) pool = UPGRADES.slice();
+  const weighted = [];
+  pool.forEach(u => {
+    let w = u.weight;
+    if (u.id === 'shield' && player.shield <= 1) w += 22;
+    for (let i = 0; i < w; i++) weighted.push(u);
+  });
+  const picked = [];
+  let guard = 0;
+  while (picked.length < 2 && guard++ < 60) {
+    const u = weighted[Math.floor(Math.random() * weighted.length)];
+    if (!picked.includes(u)) picked.push(u);
+  }
+  if (picked.length < 2) {
+    UPGRADES.forEach(u => { if (picked.length < 2 && !picked.includes(u)) picked.push(u); });
+  }
+  return picked;
+}
+function spawnCards() {
+  const pair = rollUpgrades();
+  const cardW = 96, cardH = 58;
+  pair.forEach((def, i) => {
+    cards.push({
+      def, x: i === 0 ? 92 : W - 92, y: -cardH / 2 - 10,
+      w: cardW, h: cardH, vy: 105, t: 0, dead: false
+    });
+  });
+  floater(W / 2, 120, '强化降临！接住一侧', COL.upGold);
+}
+function firePlayer() {
+  const n = player.bulletCount;
+  const baseAngle = -Math.PI / 2;
+  const spread = Math.min(0.34, (n - 1) * 0.075);
+  for (let i = 0; i < n; i++) {
+    const off = n === 1 ? 0 : -spread + (2 * spread) * (i / (n - 1));
+    const a = baseAngle + off;
+    const crit = Math.random() < player.crit;
+    bullets.push({
+      x: player.x + Math.cos(a) * 16, y: player.y - 18,
+      vx: Math.cos(a) * player.bulletSpeed, vy: Math.sin(a) * player.bulletSpeed,
+      dmg: player.damage * (crit ? 2 : 1), crit, pierce: player.pierce,
+      splash: player.splash, homing: player.homing, homingSlot: i, hitIds: []
+    });
+  }
+  sfx.shoot();
+}
+function applySplash(x, y, dmg, level, excludeId) {
+  if (level <= 0) return;
+  const radius = 26 + level * 11;
+  rings.push({ x, y, r: 5, max: radius, life: 0.2 });
+  addParticles(x, y, '#ff8c5a', 6 + level * 3, 90);
+  const ratio = 0.35 + level * 0.15;
+  for (const e of enemies) {
+    if (e.dead || e.id === excludeId) continue;
+    if (Math.hypot(e.x - x, e.y - y) < radius + e.r) damageEnemy(e, dmg * ratio, true);
+  }
+}
+function fireLaser() {
+  const lv = player.laser;
+  const offsets = lv >= 3 ? [-44, 0, 44] : [0];
+  const tickDmg = (3.2 + lv * 1.6) * player.damage;
+  const interval = Math.max(0.9, 1.9 - (lv - 1) * 0.25);
+  player.laserCd = interval;
+  offsets.forEach(off => lasers.push({ off, w: 7 + lv * 2, life: 0.34, tick: 0, dmg: tickDmg }));
+  sfx.laser();
+}
+function damageEnemy(e, dmg, silent) {
+  if (e.dead) return false;
+  e.hp -= dmg; e.flash = 0.08;
+  if (e.hp <= 0) {
+    e.dead = true;
+    score += e.score; kills++;
+    const c = e.type === 'small' ? COL.e1 : e.type === 'mid' ? COL.e2 : COL.e3;
+    addParticles(e.x, e.y, c, e.type === 'elite' ? 24 : 12, 120);
+    sfx.explode();
+    return true;
+  }
+  if (!silent) sfx.hit();
+  return false;
+}
+function damagePlayer() {
+  if (player.inv > 0) return;
+  player.shield--; player.inv = 1.6; shake = 8; flash = 0.22;
+  addParticles(player.x, player.y, COL.pMain, 20, 150);
+  sfx.hurt();
+  floater(player.x, player.y - 26, '-1 护盾', COL.e1);
+  if (player.shield <= 0) gameOver();
+}
+
+function update(dt) {
+  elapsed += dt;
+  shake = Math.max(0, shake - dt * 24);
+  flash = Math.max(0, flash - dt);
+  bossWarn = Math.max(0, bossWarn - dt);
+
+  for (const st of stars) {
+    st.y += st.sp * dt;
+    if (st.y > H + 4) { st.y = -4; st.x = Math.floor(Math.random() * W); }
+  }
+
+  let mx = 0, my = 0;
+  if (keys['ArrowLeft'] || keys['KeyA']) mx -= 1;
+  if (keys['ArrowRight'] || keys['KeyD']) mx += 1;
+  if (keys['ArrowUp'] || keys['KeyW']) my -= 1;
+  if (keys['ArrowDown'] || keys['KeyS']) my += 1;
+  if (mx || my) {
+    const len = Math.hypot(mx, my);
+    player.x += (mx / len) * player.speed * dt;
+    player.y += (my / len) * player.speed * dt;
+  }
+  player.x = Math.max(18, Math.min(W - 18, player.x));
+  player.y = Math.max(66, Math.min(H - 24, player.y));
+  player.inv = Math.max(0, player.inv - dt);
+  player.frame += dt * 9;
+
+  player.fireCd -= dt;
+  if (player.fireCd <= 0) {
+    firePlayer();
+    player.fireCd = Math.max(0.075, 0.24 / player.fireRate);
+  }
+  if (player.laser > 0) {
+    player.laserCd -= dt;
+    if (player.laserCd <= 0) fireLaser();
+  }
+
+  for (let i = lasers.length - 1; i >= 0; i--) {
+    const l = lasers[i];
+    l.life -= dt; l.tick -= dt;
+    if (l.life <= 0) { lasers.splice(i, 1); continue; }
+    if (l.tick <= 0) {
+      l.tick += 0.085;
+      const lx = player.x + l.off;
+      for (const e of enemies) {
+        if (!e.dead && Math.abs(e.x - lx) < l.w / 2 + e.r && e.y < player.y - 10) {
+          damageEnemy(e, l.dmg, true);
+        }
+      }
+      if (boss && Math.abs(boss.x - lx) < l.w / 2 + boss.r && boss.y < player.y - 10) {
+        boss.hp -= l.dmg; boss.flash = 0.05;
+        if (boss.hp <= 0) {
+          score += 3000 + bossIndex * 1000; kills++;
+          addParticles(boss.x, boss.y, COL.upGold, 50, 200);
+          sfx.explode(); shake = 10;
+          floater(W / 2, boss.y, 'BOSS 击破！', COL.upGold);
+          ebullets = [];
+          if (player.shield < player.shieldMax) player.shield++;
+          boss = null; bossWarn = 3;
+        }
+      }
+    }
+  }
+
+  upgradeTimer += dt;
+  if (upgradeTimer >= 10) { upgradeTimer = 0; spawnCards(); }
+
+  if (!boss && elapsed >= (bossIndex + 1) * 60 && bossWarn <= 0) spawnBoss();
+
+  if (!boss) {
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnEnemy();
+      spawnTimer = Math.max(0.42, 1.35 - elapsed * 0.0065);
+    }
+  }
+
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+    if (e.dead) { enemies.splice(i, 1); continue; }
+    e.t += dt; e.flash = Math.max(0, e.flash - dt);
+    if (e.type === 'mid') e.x = e.baseX + Math.sin(e.t * 2.4) * 52;
+    else if (e.type === 'elite') e.x += Math.sign(player.x - e.x) * Math.min(Math.abs(player.x - e.x), 42 * dt);
+    e.x = Math.max(20, Math.min(W - 20, e.x));
+    e.y += e.vy * dt;
+    if (e.fireCd > 0) {
+      e.fireCd -= dt;
+      if (e.fireCd <= 0) {
+        const bs = Math.min(1.75, 1 + elapsed / 150) * 118;
+        if (e.type === 'mid') {
+          fireEnemyBullet(e.x, e.y + 10, 0, bs, 7);
+          e.fireCd = 1.7;
+        } else if (e.type === 'elite') {
+          for (let k = -1; k <= 1; k++) fireEnemyBullet(e.x, e.y + 12, k * 58, bs * 0.95, 7);
+          e.fireCd = 1.45;
+        }
+      }
+    }
+    if (Math.hypot(e.x - player.x, e.y - player.y) < e.r + player.r) {
+      damagePlayer();
+      e.dead = true;
+      addParticles(e.x, e.y, COL.e1, 12, 110);
+    }
+    if (e.dead || e.y > H + 40) enemies.splice(i, 1);
+  }
+
+  if (boss) {
+    boss.t += dt; boss.flash = Math.max(0, boss.flash - dt);
+    if (boss.y < boss.targetY) boss.y = Math.min(boss.targetY, boss.y + 60 * dt);
+    boss.x = W / 2 + Math.sin(boss.t * 1.15) * 96;
+    boss.phase = Math.floor(boss.t / 6) % 3;
+    boss.fireCd -= dt;
+    if (boss.y >= boss.targetY - 2 && boss.fireCd <= 0) {
+      const bs = Math.min(1.7, 1 + elapsed / 180) * 112;
+      if (boss.phase === 0) {
+        for (let k = -3; k <= 3; k++) fireEnemyBullet(boss.x, boss.y + 22, k * 42, bs, 8);
+        boss.fireCd = 0.95;
+      } else if (boss.phase === 1) {
+        const a = boss.t * 2.6;
+        for (let k = 0; k < 8; k++) {
+          const ang = a + k * Math.PI / 4;
+          fireEnemyBullet(boss.x, boss.y + 18, Math.cos(ang) * bs * 0.75, Math.abs(Math.sin(ang)) * bs * 0.75 + 35, 7, COL.e3);
+        }
+        boss.fireCd = 0.28;
+      } else {
+        const ang = Math.atan2(player.y - boss.y, player.x - boss.x);
+        for (let k = -1; k <= 1; k++) fireEnemyBullet(boss.x, boss.y + 20, Math.cos(ang + k * 0.16) * bs * 1.35, Math.sin(ang + k * 0.16) * bs * 1.35, 8);
+        boss.fireCd = 0.85;
+      }
+    }
+    if (Math.hypot(boss.x - player.x, boss.y - player.y) < boss.r + player.r) damagePlayer();
+  }
+
+  const targets = enemies.filter(e => !e.dead).slice();
+  if (boss) targets.push(boss);
+  targets.sort((a, c) => Math.hypot(a.x - player.x, a.y - player.y) - Math.hypot(c.x - player.x, c.y - player.y));
+
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    if (b.homing > 0 && targets.length > 0) {
+      const target = targets[b.homingSlot % targets.length];
+      const desired = Math.atan2(target.y - b.y, target.x - b.x);
+      const cur = Math.atan2(b.vy, b.vx);
+      let diff = desired - cur;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const maxTurn = (1.8 + b.homing * 1.5) * dt;
+      const na = cur + Math.max(-maxTurn, Math.min(maxTurn, diff));
+      const sp = Math.hypot(b.vx, b.vy);
+      b.vx = Math.cos(na) * sp; b.vy = Math.sin(na) * sp;
+    }
+    b.x += b.vx * dt; b.y += b.vy * dt;
+    if (b.y < -20 || b.x < -20 || b.x > W + 20) { bullets.splice(i, 1); continue; }
+    let consumed = false;
+    for (const e of enemies) {
+      if (e.dead || b.hitIds.includes(e.id)) continue;
+      if (Math.hypot(b.x - e.x, b.y - e.y) < e.r + 4) {
+        b.hitIds.push(e.id);
+        addParticles(b.x, b.y, b.crit ? COL.pCrit : COL.pBullet, 4, 60);
+        damageEnemy(e, b.dmg);
+        applySplash(b.x, b.y, b.dmg, b.splash, e.id);
+        if (b.pierce > 0) { b.pierce--; } else { consumed = true; break; }
+      }
+    }
+    if (!consumed && boss && !b.hitIds.includes('boss') && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r + 4) {
+      b.hitIds.push('boss');
+      addParticles(b.x, b.y, b.crit ? COL.pCrit : COL.pBullet, 5, 70);
+      applySplash(b.x, b.y, b.dmg, b.splash, 'boss');
+      boss.hp -= b.dmg; boss.flash = 0.06; sfx.hit();
+      if (boss.hp <= 0) {
+        score += 3000 + bossIndex * 1000; kills++;
+        addParticles(boss.x, boss.y, COL.upGold, 50, 200);
+        sfx.explode(); shake = 10;
+        floater(W / 2, boss.y, 'BOSS 击破！', COL.upGold);
+        ebullets = [];
+        if (player.shield < player.shieldMax) player.shield++;
+        boss = null; bossWarn = 3;
+      }
+      if (b.pierce > 0) b.pierce--; else consumed = true;
+    }
+    if (consumed) bullets.splice(i, 1);
+  }
+
+  const ebs = Math.min(1.75, 1 + elapsed / 150) * 118;
+  for (let i = ebullets.length - 1; i >= 0; i--) {
+    const b = ebullets[i];
+    b.x += b.vx * dt; b.y += b.vy * dt;
+    if (b.y > H + 20 || b.y < -30 || b.x < -20 || b.x > W + 20) { ebullets.splice(i, 1); continue; }
+    if (Math.hypot(b.x - player.x, b.y - player.y) < b.r + player.r) {
+      ebullets.splice(i, 1);
+      damagePlayer();
+    }
+  }
+
+  for (let i = cards.length - 1; i >= 0; i--) {
+    const c = cards[i];
+    c.t += dt; c.y += c.vy * dt;
+    if (state !== 'playing') continue;
+    if (Math.abs(c.x - player.x) < c.w / 2 + 6 && Math.abs(c.y - player.y) < c.h / 2 + 8) {
+      const def = c.def;
+      def.apply(player);
+      levels[def.id] = (levels[def.id] || 0) + 1;
+      upgradesTaken++;
+      addParticles(c.x, c.y, def.color, 26, 150);
+      floater(c.x, c.y - 24, def.desc, def.color);
+      sfx.upgrade();
+      cards = [];
+      break;
+    }
+    if (c.y - c.h / 2 > H + 10) cards.splice(i, 1);
+  }
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+  for (let i = rings.length - 1; i >= 0; i--) {
+    const r = rings[i];
+    r.life -= dt; r.r = r.max * (1 - r.life / 0.2);
+    if (r.life <= 0) rings.splice(i, 1);
+  }
+  for (let i = floaters.length - 1; i >= 0; i--) {
+    const f = floaters[i];
+    f.y -= 26 * dt; f.life -= dt;
+    if (f.life <= 0) floaters.splice(i, 1);
+  }
+}
+
+function drawPixelText(text, x, y, size, color, align) {
+  ctx.fillStyle = color;
+  ctx.font = size + 'px "Microsoft YaHei", "PingFang SC", sans-serif';
+  ctx.textAlign = align || 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, Math.round(x), Math.round(y));
+}
+function drawHud() {
+  ctx.fillStyle = 'rgba(8, 12, 24, 0.72)';
+  ctx.fillRect(0, 0, W, 52);
+  ctx.fillStyle = COL.uiBorder;
+  ctx.fillRect(0, 51, W, 1);
+
+  drawPixelText('分数 ' + String(score).padStart(6, '0'), 10, 14, 12, COL.uiText);
+  const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
+  const ss = String(Math.floor(elapsed % 60)).padStart(2, '0');
+  drawPixelText(mm + ':' + ss, 158, 14, 12, COL.uiMuted);
+
+  for (let i = 0; i < player.shieldMax; i++) {
+    drawSprite(SPR.heart, { X: i < player.shield ? '#ff5d73' : '#24354a' }, 18 + i * 19, 34, 2);
+  }
+  const left = Math.max(0, 10 - upgradeTimer);
+  const barW = 226, bx = 124, by = 39;
+  ctx.fillStyle = '#13253a'; ctx.fillRect(bx, by, barW, 10);
+  ctx.fillStyle = left <= 3 ? COL.upGold : COL.pMain;
+  ctx.fillRect(bx, by, Math.round(barW * (upgradeTimer / 10)), 10);
+  ctx.strokeStyle = '#2d5273'; ctx.lineWidth = 1; ctx.strokeRect(bx + 0.5, by + 0.5, barW - 1, 9);
+  drawPixelText('强化 ' + Math.ceil(left) + 's', bx + barW / 2, by + 5, 10, COL.uiText, 'center');
+
+  const summary = '弹道' + player.bulletCount + ' 射速' + player.fireRate.toFixed(1) + ' 伤害' + player.damage.toFixed(1);
+  drawPixelText(summary, 10, H - 12, 11, COL.uiMuted);
+  const specials = [];
+  if (player.splash) specials.push('溅射' + player.splash);
+  if (player.homing) specials.push('追踪' + player.homing);
+  if (player.laser) specials.push('激光' + player.laser);
+  if (specials.length) drawPixelText(specials.join('  '), 10, H - 27, 11, COL.upGold);
+
+  if (boss) {
+    const barW = 240, barX = (W - barW) / 2;
+    ctx.fillStyle = '#2a1220'; ctx.fillRect(barX, 56, barW, 9);
+    ctx.fillStyle = COL.e1; ctx.fillRect(barX, 56, Math.round(barW * Math.max(0, boss.hp / boss.maxHp)), 9);
+    ctx.strokeStyle = COL.e1d; ctx.strokeRect(barX + 0.5, 56.5, barW - 1, 8);
+    drawPixelText('BOSS', barX + barW / 2, 60.5, 9, COL.uiText, 'center');
+  }
+}
+
+function drawCard(c) {
+  const x = Math.round(c.x - c.w / 2), y = Math.round(c.y - c.h / 2);
+  const near = Math.abs(c.x - player.x) < c.w / 2 + 14;
+  ctx.fillStyle = 'rgba(15, 36, 56, 0.94)'; ctx.fillRect(x, y, c.w, c.h);
+  ctx.fillStyle = near ? COL.upGold : c.def.color;
+  ctx.fillRect(x, y, c.w, 3); ctx.fillRect(x, y + c.h - 3, c.w, 3);
+  ctx.fillRect(x, y, 3, c.h); ctx.fillRect(x + c.w - 3, y, 3, c.h);
+  drawSprite(SPR.icons[c.def.id], { X: c.def.color }, c.x, y + 19, 3);
+  drawPixelText(c.def.name, c.x, y + 46, 12, COL.upText, 'center');
+  ctx.fillStyle = c.def.color;
+  ctx.fillRect(Math.round(c.x) - 6, y - 6, 3, 4);
+  ctx.fillRect(Math.round(c.x) + 3, y - 6, 3, 4);
+}
+function draw() {
+  ctx.save();
+  ctx.fillStyle = COL.bg;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = COL.grid;
+  for (let gy = (elapsed * 22) % 40; gy < H; gy += 40) ctx.fillRect(0, Math.floor(gy), W, 1);
+  for (const st of stars) {
+    ctx.fillStyle = st.bright ? COL.starBright : COL.star;
+    ctx.fillRect(Math.round(st.x), Math.round(st.y), st.s, st.s);
+  }
+
+  if (state !== 'menu') {
+    if (shake > 0) ctx.translate(Math.round((Math.random() - 0.5) * shake), Math.round((Math.random() - 0.5) * shake));
+
+    for (const c of cards) drawCard(c);
+
+    for (const e of enemies) {
+      const basePal = e.type === 'small' ? { E: COL.e1, D: COL.e1d }
+        : e.type === 'mid' ? { E: COL.e2, D: COL.e2d } : { E: COL.e3, D: COL.e3d };
+      const pal = e.flash > 0 ? { E: '#ffffff', D: '#ffffff' } : basePal;
+      drawSprite(SPR[e.type], pal, e.x, e.y, 3);
+      if (e.type !== 'small' && e.hp < e.maxHp) {
+        ctx.fillStyle = '#3a1c2a'; ctx.fillRect(Math.round(e.x - 14), Math.round(e.y - 16), 28, 3);
+        ctx.fillStyle = COL.e1; ctx.fillRect(Math.round(e.x - 14), Math.round(e.y - 16), Math.round(28 * e.hp / e.maxHp), 3);
+      }
+    }
+
+    if (boss) {
+      const pal = { E: boss.flash > 0 ? '#ffffff' : COL.e1, D: boss.flash > 0 ? '#ffffff' : COL.e1d };
+      drawSprite(SPR.boss, pal, boss.x, boss.y, 4);
+    }
+
+    for (const l of lasers) {
+      const lx = Math.round(player.x + l.off), bot = Math.round(player.y - 16);
+      ctx.globalAlpha = Math.min(1, l.life / 0.12);
+      ctx.fillStyle = '#ff6bd6'; ctx.fillRect(lx - Math.round(l.w / 2), 0, l.w, bot);
+      ctx.fillStyle = '#ffd6f7'; ctx.fillRect(lx - 2, 0, 4, bot);
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(lx - 1, 0, 2, bot);
+      ctx.globalAlpha = 1;
+    }
+
+    for (const b of bullets) {
+      if (b.homing > 0) {
+        ctx.fillStyle = 'rgba(155, 231, 255, 0.5)';
+        ctx.fillRect(Math.round(b.x - b.vx * 0.018 - 1), Math.round(b.y - b.vy * 0.018 - 1), 3, 3);
+        ctx.fillStyle = '#9be7ff';
+        ctx.fillRect(Math.round(b.x - 3), Math.round(b.y - 3), 6, 6);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(Math.round(b.x - 1), Math.round(b.y - 1), 2, 2);
+      } else {
+        ctx.fillStyle = b.crit ? COL.pCrit : COL.pBullet;
+        ctx.fillRect(Math.round(b.x - 2), Math.round(b.y - 6), 4, 11);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(Math.round(b.x - 1), Math.round(b.y - 5), 2, 5);
+      }
+    }
+    for (const b of ebullets) {
+      ctx.fillStyle = b.c;
+      const s = b.size;
+      ctx.fillRect(Math.round(b.x - s / 2), Math.round(b.y - s / 2), s, s);
+      ctx.fillStyle = COL.eBulletCore;
+      ctx.fillRect(Math.round(b.x - 1), Math.round(b.y - 1), 2, 2);
+    }
+
+    if (player && player.shield > 0 && (player.inv <= 0 || Math.floor(player.inv * 14) % 2 === 0)) {
+      const pal = { A: COL.pMain, B: COL.pDark, C: COL.pLight };
+      drawSprite(SPR.player, pal, player.x, player.y, 3);
+      drawSprite(Math.floor(player.frame) % 2 === 0 ? SPR.flameA : SPR.flameB, { F: COL.flame1, G: COL.flame2 }, player.x, player.y + 20, 3);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.round(player.x - 2), Math.round(player.y - 2), 4, 4);
+    }
+
+    for (const r of rings) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, r.life / 0.2));
+      ctx.strokeStyle = '#ff8c5a'; ctx.lineWidth = 2;
+      const s = Math.round(r.r * 2);
+      ctx.strokeRect(Math.round(r.x - r.r) + 0.5, Math.round(r.y - r.r) + 0.5, s, s);
+    }
+    ctx.globalAlpha = 1;
+    for (const p of particles) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.life / p.max));
+      ctx.fillStyle = p.c;
+      ctx.fillRect(Math.round(p.x), Math.round(p.y), p.s, p.s);
+    }
+    ctx.globalAlpha = 1;
+    for (const f of floaters) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, f.life));
+      drawPixelText(f.text, f.x, f.y, 13, f.c, 'center');
+    }
+    ctx.globalAlpha = 1;
+
+    drawHud();
+    if (flash > 0) {
+      ctx.fillStyle = 'rgba(255, 93, 115, ' + (flash * 0.45) + ')';
+      ctx.fillRect(0, 0, W, H);
+    }
+  } else {
+    drawSprite(SPR.player, { A: COL.pMain, B: COL.pDark, C: COL.pLight }, W / 2, 480 + Math.sin(Date.now() / 400) * 4, 3);
+    drawSprite(SPR.flameA, { F: COL.flame1, G: COL.flame2 }, W / 2, 500, 3);
+  }
+  ctx.restore();
+}
+
+let last = 0;
+function loop(ts) {
+  const dt = Math.min(0.05, (ts - last) / 1000 || 0);
+  last = ts;
+  if (state === 'playing') update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function toLogical(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * (W / r.width), y: (e.clientY - r.top) * (H / r.height) };
+}
+canvas.addEventListener('pointerdown', e => {
+  if (state !== 'playing') return;
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  const p = toLogical(e);
+  drag = { id: e.pointerId, dx: player.x - p.x, dy: player.y - (p.y - 44) };
+});
+canvas.addEventListener('pointermove', e => {
+  if (state !== 'playing' || !drag || drag.id !== e.pointerId) return;
+  const p = toLogical(e);
+  player.x = Math.max(18, Math.min(W - 18, p.x + drag.dx));
+  player.y = Math.max(66, Math.min(H - 24, p.y - 44 + drag.dy));
+});
+const endDrag = e => { if (drag && drag.id === e.pointerId) drag = null; };
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+
+window.addEventListener('keydown', e => {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  keys[e.code] = true;
+  if (e.code === 'KeyP' || e.code === 'Escape') {
+    if (state === 'playing') setState('paused');
+    else if (state === 'paused') setState('playing');
+  }
+  if (e.code === 'Enter' && state === 'menu') startGame();
+  if (e.code === 'Enter' && state === 'over') startGame();
+  if (e.code === 'KeyM') toggleSound();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+function toggleSound() {
+  soundOn = !soundOn;
+  document.getElementById('btnSound').textContent = soundOn ? '♪' : '×';
+  if (soundOn) { initAudio(); sfx.click(); }
+}
+document.getElementById('btnSound').addEventListener('click', toggleSound);
+document.getElementById('btnPause').addEventListener('click', () => {
+  sfx.click();
+  setState(state === 'playing' ? 'paused' : 'playing');
+});
+document.getElementById('btnStart').addEventListener('click', startGame);
+document.getElementById('btnRestart').addEventListener('click', startGame);
+document.getElementById('btnResume').addEventListener('click', () => { sfx.click(); setState('playing'); });
+document.getElementById('btnToMenu').addEventListener('click', () => { sfx.click(); setState('menu'); });
+
+document.getElementById('startBest').textContent = '最高分 ' + String(best).padStart(6, '0');
+reset();
+setState('menu');
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
