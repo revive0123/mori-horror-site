@@ -39,6 +39,13 @@ canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; 
 }
 .record { font-size: 12px; color: #7fa6c2; }
 .newrec { color: #ffd166; font-weight: 700; }
+.diff-label { font-size: 11px; color: #7fa6c2; letter-spacing: 2px; }
+.diff-row { display: flex; gap: 10px; }
+.diff-btn {
+  border: 2px solid #23405c; background: #0d1628; color: #8fb2cc; font-size: 13px;
+  padding: 6px 18px; cursor: pointer; letter-spacing: 1px;
+}
+.diff-btn.active { border-color: #ffd166; background: #24324a; color: #ffd166; }
 </style>
 </head>
 <body>
@@ -51,6 +58,11 @@ canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; 
   <div class="overlay" id="startScreen">
     <div class="title">像素星际战机</div>
     <div class="subtitle">PIXEL STRIKE · 无尽模式</div>
+    <div class="diff-label">选择难度</div>
+    <div class="diff-row" id="diffRow">
+      <button class="diff-btn active" data-diff="normal">普通</button>
+      <button class="diff-btn" data-diff="eezz">eezz</button>
+    </div>
     <div class="panel">
       <b>玩法</b><br>
       · 战机自动开火，你只需走位<br>
@@ -58,7 +70,7 @@ canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; 
       · 战机<b>撞到哪张就升级哪项</b>，错过则作废<br>
       · 强化含弹道 / 射速 / 伤害 / <b>溅射 / 追踪 / 激光</b> 等 11 种<br>
       · 承受 3 次攻击后结算，敌人会越来越强<br>
-      · 受击判定仅为机身<b>深蓝色核心</b>（按 H 可显示）<br>
+      <span id="coreHint">· 受击判定仅为机身<b>深蓝色核心</b>（按 H 可显示）<br></span>
       <b>操控</b><br>
       · 手机：按住屏幕拖动战机（无摇杆）<br>
       · 电脑：WASD / 方向键移动，P 暂停，H 判定格
@@ -71,6 +83,7 @@ canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; 
     <div class="stat-line">本局得分 <b id="overScore">0</b></div>
     <div class="stat-line">存活时间 <b id="overTime">0s</b> · 击落 <b id="overKills">0</b></div>
     <div class="stat-line">获得强化 <b id="overUps">0</b> 次</div>
+    <div class="record" id="overDiff"></div>
     <div class="record" id="overBest"></div>
     <button class="btn" id="btnRestart">再来一局</button>
   </div>
@@ -194,10 +207,61 @@ function hitsPlayerRect(x, y, size) {
 }
 let showHitbox = false;
 
+const DIFFS = {
+  normal: {
+    label: '普通',
+    damageName: '伤害+0.3', damageDesc: '伤害 +0.3（固定值）', damageWeight: 12,
+    applyDamage: p => { p.damage += 0.3; },
+    midAfter: 12, midChance: 0.52, eliteAfter: 30, eliteChance: 0.78,
+    hp: t => { const m = Math.floor(t / 60); return {
+      small: 2 + Math.floor(t / 9) + m * 2,
+      mid: 6 + Math.floor(t / 4) + m * 4,
+      elite: 16 + Math.floor(t / 2) + m * 6
+    }; },
+    bossHp: n => 220 + (n - 1) * 190,
+    spawnGap: t => Math.max(0.28, 1.05 - t * 0.008),
+    eBulletSpeed: t => Math.min(1.85, 1 + t / 130) * 126,
+    bossBulletSpeed: t => Math.min(1.8, 1 + t / 160) * 122,
+    midShots: 2, midSpread: 26, midFireCd: 1.15,
+    eliteShots: 5, eliteStep: 46, eliteFireCd: 1.0,
+    bossFanK: 4, bossFanStep: 40, bossFanCd: 0.72,
+    bossSpiralN: 12, bossSpiralCd: 0.22,
+    bossAimK: 2, bossAimStep: 0.14, bossAimCd: 0.65
+  },
+  eezz: {
+    label: 'eezz',
+    damageName: '伤害+25%', damageDesc: '伤害 +25%', damageWeight: 15,
+    applyDamage: p => { p.damage *= 1.25; },
+    midAfter: 18, midChance: 0.62, eliteAfter: 42, eliteChance: 0.86,
+    hp: t => ({
+      small: 2 + Math.floor(t / 25),
+      mid: 6 + Math.floor(t / 11),
+      elite: 18 + Math.floor(t / 5)
+    }),
+    bossHp: n => 160 + (n - 1) * 140,
+    spawnGap: t => Math.max(0.42, 1.35 - t * 0.0065),
+    eBulletSpeed: t => Math.min(1.75, 1 + t / 150) * 118,
+    bossBulletSpeed: t => Math.min(1.7, 1 + t / 180) * 112,
+    midShots: 1, midSpread: 0, midFireCd: 1.7,
+    eliteShots: 3, eliteStep: 58, eliteFireCd: 1.45,
+    bossFanK: 3, bossFanStep: 42, bossFanCd: 0.95,
+    bossSpiralN: 8, bossSpiralCd: 0.28,
+    bossAimK: 1, bossAimStep: 0.16, bossAimCd: 0.85
+  }
+};
+let difficulty = 'normal';
+let diff = DIFFS.normal;
+function syncDifficulty() {
+  diff = DIFFS[difficulty];
+  const du = UPGRADES.find(u => u.id === 'damage');
+  du.name = diff.damageName; du.desc = diff.damageDesc;
+  du.weight = diff.damageWeight; du.apply = diff.applyDamage;
+}
+
 const UPGRADES = [
   { id: 'multishot', name: '弹道+1', desc: '弹道 +1', color: COL.pMain, max: 6, weight: 16, apply: p => { p.bulletCount = Math.min(7, p.bulletCount + 1); } },
   { id: 'firerate', name: '射速+15%', desc: '射速 +15%', color: '#7bf1a8', max: 7, weight: 15, apply: p => { p.fireRate = Math.min(3.2, p.fireRate * 1.15); } },
-  { id: 'damage', name: '伤害+0.2', desc: '伤害 +0.2（固定值）', color: COL.upGold, max: 99, weight: 12, apply: p => { p.damage += 0.2; } },
+  { id: 'damage', name: '伤害+0.3', desc: '伤害 +0.3（固定值）', color: COL.upGold, max: 99, weight: 12, apply: p => { p.damage += 0.3; } },
   { id: 'pierce', name: '穿透+1', desc: '子弹穿透 +1', color: '#c56cf0', max: 3, weight: 8, apply: p => { p.pierce += 1; } },
   { id: 'speed', name: '移速+10%', desc: '移动速度 +10%', color: '#63d2ff', max: 5, weight: 9, apply: p => { p.speed *= 1.10; } },
   { id: 'crit', name: '暴击+10%', desc: '暴击率 +10%', color: '#ff9f43', max: 5, weight: 9, apply: p => { p.crit = Math.min(0.6, p.crit + 0.10); } },
@@ -212,8 +276,21 @@ let state = 'menu';
 let player, bullets, ebullets, enemies, particles, floaters, cards, stars, lasers, rings;
 let elapsed, score, kills, upgradesTaken, spawnTimer, upgradeTimer, bossIndex, boss, shake, flash, bossWarn;
 let levels = {};
-let best = 0;
-try { best = parseInt(localStorage.getItem('pixel_strike_best_v1') || '0', 10) || 0; } catch (e) {}
+function bestKey() { return difficulty === 'eezz' ? 'pixel_strike_best_v1_eezz' : 'pixel_strike_best_v1'; }
+function loadBest() { try { return parseInt(localStorage.getItem(bestKey()) || '0', 10) || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem(bestKey(), String(v)); } catch (e) {} }
+// 一次性迁移：原最高分归 eezz，普通模式最高分重置为 0
+(function migrateBestScore() {
+  try {
+    if (localStorage.getItem('pixel_strike_best_migrated_v2') === '1') return;
+    const oldScore = parseInt(localStorage.getItem('pixel_strike_best_v1') || '0', 10) || 0;
+    const eezzScore = parseInt(localStorage.getItem('pixel_strike_best_v1_eezz') || '0', 10) || 0;
+    localStorage.setItem('pixel_strike_best_v1_eezz', String(Math.max(oldScore, eezzScore)));
+    localStorage.setItem('pixel_strike_best_v1', '0');
+    localStorage.setItem('pixel_strike_best_migrated_v2', '1');
+  } catch (e) {}
+})();
+let best = loadBest();
 
 const keys = {};
 let drag = null;
@@ -295,12 +372,13 @@ function gameOver() {
   const isNew = score > best;
   if (isNew) {
     best = score;
-    try { localStorage.setItem('pixel_strike_best_v1', String(best)); } catch (e) {}
+    saveBest(best);
   }
   document.getElementById('overScore').textContent = String(score);
   document.getElementById('overTime').textContent = Math.floor(elapsed) + 's';
   document.getElementById('overKills').textContent = String(kills);
   document.getElementById('overUps').textContent = String(upgradesTaken);
+  document.getElementById('overDiff').textContent = '难度 ' + diff.label;
   document.getElementById('overBest').innerHTML = isNew ? '<span class="newrec">★ 新纪录！最高分 ' + best + '</span>' : '最高分 ' + best;
 }
 
@@ -318,13 +396,13 @@ function floater(x, y, text, color) {
 function spawnEnemy() {
   const r = Math.random();
   let type = 'small';
-  if (elapsed > 12 && r > 0.52) type = 'mid';
-  if (elapsed > 30 && r > 0.78) type = 'elite';
-  const minute = Math.floor(elapsed / 60);
+  if (elapsed > diff.midAfter && r > diff.midChance) type = 'mid';
+  if (elapsed > diff.eliteAfter && r > diff.eliteChance) type = 'elite';
+  const hpTable = diff.hp(elapsed);
   const cfg = {
-    small: { hp: 2 + Math.floor(elapsed / 9) + minute * 2, vy: 95 + elapsed * 0.45, score: 100, r: 12, fire: 0 },
-    mid:   { hp: 6 + Math.floor(elapsed / 4) + minute * 4, vy: 62 + elapsed * 0.25, score: 250, r: 15, fire: 1.1 },
-    elite: { hp: 16 + Math.floor(elapsed / 2) + minute * 6, vy: 44 + elapsed * 0.16, score: 500, r: 18, fire: 0.95 }
+    small: { hp: hpTable.small, vy: 95 + elapsed * 0.45, score: 100, r: 12, fire: 0 },
+    mid:   { hp: hpTable.mid,   vy: 62 + elapsed * 0.25, score: 250, r: 15, fire: diff.midFireCd },
+    elite: { hp: hpTable.elite, vy: 44 + elapsed * 0.16, score: 500, r: 18, fire: diff.eliteFireCd }
   }[type];
   enemies.push({
     type, x: 26 + Math.random() * (W - 52), y: -30, hp: cfg.hp, maxHp: cfg.hp,
@@ -335,7 +413,7 @@ function spawnEnemy() {
 }
 function spawnBoss() {
   bossIndex++;
-  const hp = 220 + (bossIndex - 1) * 190;
+  const hp = diff.bossHp(bossIndex);
   boss = { x: W / 2, y: -70, targetY: 108, hp, maxHp: hp, t: 0, fireCd: 1.2, phase: 0, flash: 0, r: 34 };
   bossWarn = 2.0;
   enemies = [];
@@ -509,7 +587,7 @@ function update(dt) {
     spawnTimer -= dt;
     if (spawnTimer <= 0) {
       spawnEnemy();
-      spawnTimer = Math.max(0.28, 1.05 - elapsed * 0.008);
+      spawnTimer = diff.spawnGap(elapsed);
     }
   }
 
@@ -524,14 +602,19 @@ function update(dt) {
     if (e.fireCd > 0) {
       e.fireCd -= dt;
       if (e.fireCd <= 0) {
-        const bs = Math.min(1.85, 1 + elapsed / 130) * 126;
+        const bs = diff.eBulletSpeed(elapsed);
         if (e.type === 'mid') {
-          fireEnemyBullet(e.x - 8, e.y + 10, -26, bs, 7);
-          fireEnemyBullet(e.x + 8, e.y + 10, 26, bs, 7);
-          e.fireCd = 1.15;
+          if (diff.midShots === 1) {
+            fireEnemyBullet(e.x, e.y + 10, 0, bs, 7);
+          } else {
+            fireEnemyBullet(e.x - 8, e.y + 10, -diff.midSpread, bs, 7);
+            fireEnemyBullet(e.x + 8, e.y + 10, diff.midSpread, bs, 7);
+          }
+          e.fireCd = diff.midFireCd;
         } else if (e.type === 'elite') {
-          for (let k = -2; k <= 2; k++) fireEnemyBullet(e.x, e.y + 12, k * 46, bs * 0.95, 7);
-          e.fireCd = 1.0;
+          const half = Math.floor(diff.eliteShots / 2);
+          for (let k = -half; k <= half; k++) fireEnemyBullet(e.x, e.y + 12, k * diff.eliteStep, bs * 0.95, 7);
+          e.fireCd = diff.eliteFireCd;
         }
       }
     }
@@ -550,21 +633,21 @@ function update(dt) {
     boss.phase = Math.floor(boss.t / 6) % 3;
     boss.fireCd -= dt;
     if (boss.y >= boss.targetY - 2 && boss.fireCd <= 0) {
-      const bs = Math.min(1.8, 1 + elapsed / 160) * 122;
+      const bs = diff.bossBulletSpeed(elapsed);
       if (boss.phase === 0) {
-        for (let k = -4; k <= 4; k++) fireEnemyBullet(boss.x, boss.y + 22, k * 40, bs, 8);
-        boss.fireCd = 0.72;
+        for (let k = -diff.bossFanK; k <= diff.bossFanK; k++) fireEnemyBullet(boss.x, boss.y + 22, k * diff.bossFanStep, bs, 8);
+        boss.fireCd = diff.bossFanCd;
       } else if (boss.phase === 1) {
         const a = boss.t * 2.6;
-        for (let k = 0; k < 12; k++) {
-          const ang = a + k * Math.PI / 6;
+        for (let k = 0; k < diff.bossSpiralN; k++) {
+          const ang = a + k * (Math.PI * 2 / diff.bossSpiralN);
           fireEnemyBullet(boss.x, boss.y + 18, Math.cos(ang) * bs * 0.75, Math.abs(Math.sin(ang)) * bs * 0.75 + 35, 7, COL.e3);
         }
-        boss.fireCd = 0.22;
+        boss.fireCd = diff.bossSpiralCd;
       } else {
         const ang = Math.atan2(player.y - boss.y, player.x - boss.x);
-        for (let k = -2; k <= 2; k++) fireEnemyBullet(boss.x, boss.y + 20, Math.cos(ang + k * 0.14) * bs * 1.35, Math.sin(ang + k * 0.14) * bs * 1.35, 8);
-        boss.fireCd = 0.65;
+        for (let k = -diff.bossAimK; k <= diff.bossAimK; k++) fireEnemyBullet(boss.x, boss.y + 20, Math.cos(ang + k * diff.bossAimStep) * bs * 1.35, Math.sin(ang + k * diff.bossAimStep) * bs * 1.35, 8);
+        boss.fireCd = diff.bossAimCd;
       }
     }
     if (hitsPlayerCircle(boss.x, boss.y, boss.r)) damagePlayer();
@@ -797,8 +880,8 @@ function draw() {
       ctx.fillRect(Math.round(player.x - 2), Math.round(player.y - 2), 4, 4);
     }
     if (showHitbox) {
-      const o = playerHitboxOrigin();
       ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
+      const o = playerHitboxOrigin();
       for (const cell of PLAYER_HIT_CELLS) {
         ctx.strokeRect(o.x + cell.c * PLAYER_SCALE + 0.5, o.y + cell.r * PLAYER_SCALE + 0.5, PLAYER_SCALE - 1, PLAYER_SCALE - 1);
       }
@@ -893,6 +976,19 @@ document.getElementById('btnRestart').addEventListener('click', startGame);
 document.getElementById('btnResume').addEventListener('click', () => { sfx.click(); setState('playing'); });
 document.getElementById('btnToMenu').addEventListener('click', () => { sfx.click(); setState('menu'); });
 
+const diffBtns = Array.from(document.getElementById('diffRow').children);
+diffBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    initAudio(); sfx.click();
+    difficulty = btn.dataset.diff;
+    diffBtns.forEach(b => b.classList.toggle('active', b === btn));
+    syncDifficulty();
+    best = loadBest();
+    document.getElementById('startBest').textContent = '最高分 ' + String(best).padStart(6, '0');
+  });
+});
+
+syncDifficulty();
 document.getElementById('startBest').textContent = '最高分 ' + String(best).padStart(6, '0');
 reset();
 setState('menu');
