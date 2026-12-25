@@ -58,9 +58,10 @@ canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; 
       · 战机<b>撞到哪张就升级哪项</b>，错过则作废<br>
       · 强化含弹道 / 射速 / 伤害 / <b>溅射 / 追踪 / 激光</b> 等 11 种<br>
       · 承受 3 次攻击后结算，敌人会越来越强<br>
+      · 受击判定仅为机身<b>深蓝色核心</b>（按 H 可显示）<br>
       <b>操控</b><br>
       · 手机：按住屏幕拖动战机（无摇杆）<br>
-      · 电脑：WASD 或方向键移动，P 暂停
+      · 电脑：WASD / 方向键移动，P 暂停，H 判定格
     </div>
     <button class="btn" id="btnStart">开始游戏</button>
     <div class="record" id="startBest">最高分 000000</div>
@@ -159,6 +160,40 @@ function drawSprite(grid, pal, cx, cy, scale) {
   return { w: gw * scale, h: gh * scale };
 }
 
+const PLAYER_SCALE = 3;
+const PLAYER_HIT_CELLS = [];
+for (let r = 0; r < SPR.player.length; r++) {
+  for (let c = 0; c < SPR.player[r].length; c++) {
+    if (SPR.player[r][c] === 'B') PLAYER_HIT_CELLS.push({ c, r });
+  }
+}
+function playerHitboxOrigin() {
+  const gw = Math.max(...SPR.player.map(row => row.length));
+  return {
+    x: Math.round(player.x - gw * PLAYER_SCALE / 2),
+    y: Math.round(player.y - SPR.player.length * PLAYER_SCALE / 2)
+  };
+}
+function hitsPlayerCircle(x, y, radius) {
+  const o = playerHitboxOrigin();
+  for (const cell of PLAYER_HIT_CELLS) {
+    const rx = o.x + cell.c * PLAYER_SCALE, ry = o.y + cell.r * PLAYER_SCALE;
+    const nx = Math.max(rx, Math.min(x, rx + PLAYER_SCALE));
+    const ny = Math.max(ry, Math.min(y, ry + PLAYER_SCALE));
+    if ((x - nx) * (x - nx) + (y - ny) * (y - ny) <= radius * radius) return true;
+  }
+  return false;
+}
+function hitsPlayerRect(x, y, size) {
+  const o = playerHitboxOrigin(), bx = x - size / 2, by = y - size / 2;
+  for (const cell of PLAYER_HIT_CELLS) {
+    const rx = o.x + cell.c * PLAYER_SCALE, ry = o.y + cell.r * PLAYER_SCALE;
+    if (bx < rx + PLAYER_SCALE && bx + size > rx && by < ry + PLAYER_SCALE && by + size > ry) return true;
+  }
+  return false;
+}
+let showHitbox = false;
+
 const UPGRADES = [
   { id: 'multishot', name: '弹道+1', desc: '弹道 +1', color: COL.pMain, max: 6, weight: 16, apply: p => { p.bulletCount = Math.min(7, p.bulletCount + 1); } },
   { id: 'firerate', name: '射速+15%', desc: '射速 +15%', color: '#7bf1a8', max: 7, weight: 15, apply: p => { p.fireRate = Math.min(3.2, p.fireRate * 1.15); } },
@@ -233,7 +268,7 @@ function makeStars() {
 }
 function reset() {
   player = {
-    x: W / 2, y: H - 92, r: 8, speed: 250, shield: 3, shieldMax: 3,
+    x: W / 2, y: H - 92, speed: 250, shield: 3, shieldMax: 3,
     bulletCount: 1, fireRate: 1, damage: 1, pierce: 0, crit: 0, bulletSpeed: 430,
     splash: 0, homing: 0, laser: 0, laserCd: 0,
     fireCd: 0, inv: 0, frame: 0
@@ -500,7 +535,7 @@ function update(dt) {
         }
       }
     }
-    if (Math.hypot(e.x - player.x, e.y - player.y) < e.r + player.r) {
+    if (hitsPlayerCircle(e.x, e.y, e.r)) {
       damagePlayer();
       e.dead = true;
       addParticles(e.x, e.y, COL.e1, 12, 110);
@@ -532,7 +567,7 @@ function update(dt) {
         boss.fireCd = 0.65;
       }
     }
-    if (Math.hypot(boss.x - player.x, boss.y - player.y) < boss.r + player.r) damagePlayer();
+    if (hitsPlayerCircle(boss.x, boss.y, boss.r)) damagePlayer();
   }
 
   const targets = enemies.filter(e => !e.dead).slice();
@@ -589,7 +624,7 @@ function update(dt) {
     const b = ebullets[i];
     b.x += b.vx * dt; b.y += b.vy * dt;
     if (b.y > H + 20 || b.y < -30 || b.x < -20 || b.x > W + 20) { ebullets.splice(i, 1); continue; }
-    if (Math.hypot(b.x - player.x, b.y - player.y) < b.r + player.r) {
+    if (hitsPlayerRect(b.x, b.y, b.size)) {
       ebullets.splice(i, 1);
       damagePlayer();
     }
@@ -756,10 +791,17 @@ function draw() {
 
     if (player && player.shield > 0 && (player.inv <= 0 || Math.floor(player.inv * 14) % 2 === 0)) {
       const pal = { A: COL.pMain, B: COL.pDark, C: COL.pLight };
-      drawSprite(SPR.player, pal, player.x, player.y, 3);
+      drawSprite(SPR.player, pal, player.x, player.y, PLAYER_SCALE);
       drawSprite(Math.floor(player.frame) % 2 === 0 ? SPR.flameA : SPR.flameB, { F: COL.flame1, G: COL.flame2 }, player.x, player.y + 20, 3);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(Math.round(player.x - 2), Math.round(player.y - 2), 4, 4);
+    }
+    if (showHitbox) {
+      const o = playerHitboxOrigin();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1;
+      for (const cell of PLAYER_HIT_CELLS) {
+        ctx.strokeRect(o.x + cell.c * PLAYER_SCALE + 0.5, o.y + cell.r * PLAYER_SCALE + 0.5, PLAYER_SCALE - 1, PLAYER_SCALE - 1);
+      }
     }
 
     for (const r of rings) {
@@ -832,6 +874,7 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Enter' && state === 'menu') startGame();
   if (e.code === 'Enter' && state === 'over') startGame();
   if (e.code === 'KeyM') toggleSound();
+  if (e.code === 'KeyH') showHitbox = !showHitbox;
 });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
 
