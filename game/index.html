@@ -162,7 +162,7 @@ function drawSprite(grid, pal, cx, cy, scale) {
 const UPGRADES = [
   { id: 'multishot', name: '弹道+1', desc: '弹道 +1', color: COL.pMain, max: 6, weight: 16, apply: p => { p.bulletCount = Math.min(7, p.bulletCount + 1); } },
   { id: 'firerate', name: '射速+15%', desc: '射速 +15%', color: '#7bf1a8', max: 7, weight: 15, apply: p => { p.fireRate = Math.min(3.2, p.fireRate * 1.15); } },
-  { id: 'damage', name: '伤害+25%', desc: '伤害 +25%', color: COL.upGold, max: 99, weight: 15, apply: p => { p.damage *= 1.25; } },
+  { id: 'damage', name: '伤害+0.2', desc: '伤害 +0.2（固定值）', color: COL.upGold, max: 99, weight: 12, apply: p => { p.damage += 0.2; } },
   { id: 'pierce', name: '穿透+1', desc: '子弹穿透 +1', color: '#c56cf0', max: 3, weight: 8, apply: p => { p.pierce += 1; } },
   { id: 'speed', name: '移速+10%', desc: '移动速度 +10%', color: '#63d2ff', max: 5, weight: 9, apply: p => { p.speed *= 1.10; } },
   { id: 'crit', name: '暴击+10%', desc: '暴击率 +10%', color: '#ff9f43', max: 5, weight: 9, apply: p => { p.crit = Math.min(0.6, p.crit + 0.10); } },
@@ -281,15 +281,15 @@ function floater(x, y, text, color) {
 }
 
 function spawnEnemy() {
-  const diff = 1 + elapsed / 60;
   const r = Math.random();
   let type = 'small';
-  if (elapsed > 18 && r > 0.62) type = 'mid';
-  if (elapsed > 42 && r > 0.86) type = 'elite';
+  if (elapsed > 12 && r > 0.52) type = 'mid';
+  if (elapsed > 30 && r > 0.78) type = 'elite';
+  const minute = Math.floor(elapsed / 60);
   const cfg = {
-    small: { hp: 2 + Math.floor(elapsed / 25), vy: 95 + elapsed * 0.45, score: 100, r: 12, fire: 0 },
-    mid:   { hp: 6 + Math.floor(elapsed / 11), vy: 62 + elapsed * 0.25, score: 250, r: 15, fire: 1.6 },
-    elite: { hp: 18 + Math.floor(elapsed / 5), vy: 44 + elapsed * 0.16, score: 500, r: 18, fire: 1.3 }
+    small: { hp: 2 + Math.floor(elapsed / 9) + minute * 2, vy: 95 + elapsed * 0.45, score: 100, r: 12, fire: 0 },
+    mid:   { hp: 6 + Math.floor(elapsed / 4) + minute * 4, vy: 62 + elapsed * 0.25, score: 250, r: 15, fire: 1.1 },
+    elite: { hp: 16 + Math.floor(elapsed / 2) + minute * 6, vy: 44 + elapsed * 0.16, score: 500, r: 18, fire: 0.95 }
   }[type];
   enemies.push({
     type, x: 26 + Math.random() * (W - 52), y: -30, hp: cfg.hp, maxHp: cfg.hp,
@@ -300,7 +300,7 @@ function spawnEnemy() {
 }
 function spawnBoss() {
   bossIndex++;
-  const hp = 160 + (bossIndex - 1) * 140;
+  const hp = 220 + (bossIndex - 1) * 190;
   boss = { x: W / 2, y: -70, targetY: 108, hp, maxHp: hp, t: 0, fireCd: 1.2, phase: 0, flash: 0, r: 34 };
   bossWarn = 2.0;
   enemies = [];
@@ -308,6 +308,7 @@ function spawnBoss() {
   floater(W / 2, 220, 'WARNING · BOSS', COL.e1);
 }
 function fireEnemyBullet(x, y, vx, vy, size, color) {
+  if (ebullets.length > 360) ebullets.shift();
   ebullets.push({ x, y, vx, vy, r: size / 2, size, c: color || COL.eBullet });
 }
 function rollUpgrades() {
@@ -473,7 +474,7 @@ function update(dt) {
     spawnTimer -= dt;
     if (spawnTimer <= 0) {
       spawnEnemy();
-      spawnTimer = Math.max(0.42, 1.35 - elapsed * 0.0065);
+      spawnTimer = Math.max(0.28, 1.05 - elapsed * 0.008);
     }
   }
 
@@ -488,13 +489,14 @@ function update(dt) {
     if (e.fireCd > 0) {
       e.fireCd -= dt;
       if (e.fireCd <= 0) {
-        const bs = Math.min(1.75, 1 + elapsed / 150) * 118;
+        const bs = Math.min(1.85, 1 + elapsed / 130) * 126;
         if (e.type === 'mid') {
-          fireEnemyBullet(e.x, e.y + 10, 0, bs, 7);
-          e.fireCd = 1.7;
+          fireEnemyBullet(e.x - 8, e.y + 10, -26, bs, 7);
+          fireEnemyBullet(e.x + 8, e.y + 10, 26, bs, 7);
+          e.fireCd = 1.15;
         } else if (e.type === 'elite') {
-          for (let k = -1; k <= 1; k++) fireEnemyBullet(e.x, e.y + 12, k * 58, bs * 0.95, 7);
-          e.fireCd = 1.45;
+          for (let k = -2; k <= 2; k++) fireEnemyBullet(e.x, e.y + 12, k * 46, bs * 0.95, 7);
+          e.fireCd = 1.0;
         }
       }
     }
@@ -513,21 +515,21 @@ function update(dt) {
     boss.phase = Math.floor(boss.t / 6) % 3;
     boss.fireCd -= dt;
     if (boss.y >= boss.targetY - 2 && boss.fireCd <= 0) {
-      const bs = Math.min(1.7, 1 + elapsed / 180) * 112;
+      const bs = Math.min(1.8, 1 + elapsed / 160) * 122;
       if (boss.phase === 0) {
-        for (let k = -3; k <= 3; k++) fireEnemyBullet(boss.x, boss.y + 22, k * 42, bs, 8);
-        boss.fireCd = 0.95;
+        for (let k = -4; k <= 4; k++) fireEnemyBullet(boss.x, boss.y + 22, k * 40, bs, 8);
+        boss.fireCd = 0.72;
       } else if (boss.phase === 1) {
         const a = boss.t * 2.6;
-        for (let k = 0; k < 8; k++) {
-          const ang = a + k * Math.PI / 4;
+        for (let k = 0; k < 12; k++) {
+          const ang = a + k * Math.PI / 6;
           fireEnemyBullet(boss.x, boss.y + 18, Math.cos(ang) * bs * 0.75, Math.abs(Math.sin(ang)) * bs * 0.75 + 35, 7, COL.e3);
         }
-        boss.fireCd = 0.28;
+        boss.fireCd = 0.22;
       } else {
         const ang = Math.atan2(player.y - boss.y, player.x - boss.x);
-        for (let k = -1; k <= 1; k++) fireEnemyBullet(boss.x, boss.y + 20, Math.cos(ang + k * 0.16) * bs * 1.35, Math.sin(ang + k * 0.16) * bs * 1.35, 8);
-        boss.fireCd = 0.85;
+        for (let k = -2; k <= 2; k++) fireEnemyBullet(boss.x, boss.y + 20, Math.cos(ang + k * 0.14) * bs * 1.35, Math.sin(ang + k * 0.14) * bs * 1.35, 8);
+        boss.fireCd = 0.65;
       }
     }
     if (Math.hypot(boss.x - player.x, boss.y - player.y) < boss.r + player.r) damagePlayer();
@@ -583,7 +585,6 @@ function update(dt) {
     if (consumed) bullets.splice(i, 1);
   }
 
-  const ebs = Math.min(1.75, 1 + elapsed / 150) * 118;
   for (let i = ebullets.length - 1; i >= 0; i--) {
     const b = ebullets[i];
     b.x += b.vx * dt; b.y += b.vy * dt;
