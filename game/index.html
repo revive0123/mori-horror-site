@@ -46,28 +46,48 @@ canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; 
   padding: 6px 18px; cursor: pointer; letter-spacing: 1px;
 }
 .diff-btn.active { border-color: #ffd166; background: #24324a; color: #ffd166; }
+.shop-btn { width: auto; padding: 0 8px; font-weight: 700; color: #ffd166; border-color: #ffd166; }
+.shop-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; max-width: 306px; max-height: 390px; overflow-y: auto; }
+.shop-item {
+  border: 2px solid #23405c; background: #0d1628; padding: 7px 8px; text-align: left;
+  cursor: pointer; color: #b9d4e8; font-size: 11px; line-height: 1.45;
+}
+.shop-item.can { border-color: #ffd166; background: #1b2c45; color: #e6f4ff; }
+.shop-item.can:active { transform: translate(1px, 1px); }
+.shop-item.no { opacity: 0.5; cursor: not-allowed; }
+.shop-item.max { opacity: 0.6; border-color: #2d5273; cursor: default; }
+.shop-name { display: block; font-weight: 700; font-size: 12px; }
+.shop-meta { display: flex; justify-content: space-between; gap: 4px; margin-top: 2px; }
+.shop-cost { color: #ffd166; font-weight: 700; }
+.text-btn { border: none; background: none; color: #7fa6c2; font-size: 11px; text-decoration: underline; cursor: pointer; }
 </style>
 </head>
 <body>
 <div id="stage">
   <canvas id="game" width="360" height="640"></canvas>
   <div id="topbar">
+    <button class="icon-btn shop-btn" id="btnShop" title="技能升级" style="display:none">升级</button>
     <button class="icon-btn" id="btnSound" title="声音">♪</button>
     <button class="icon-btn" id="btnPause" title="暂停">Ⅱ</button>
   </div>
   <div class="overlay" id="startScreen">
     <div class="title">像素星际战机</div>
     <div class="subtitle">PIXEL STRIKE · 无尽模式</div>
-    <div class="diff-label">选择难度</div>
+    <div class="diff-label">选择难度 / 模式</div>
     <div class="diff-row" id="diffRow">
       <button class="diff-btn active" data-diff="normal">普通</button>
       <button class="diff-btn" data-diff="eezz">eezz</button>
+      <button class="diff-btn" data-diff="rogue">肉鸽</button>
     </div>
     <div class="panel">
       <b>玩法</b><br>
       · 战机自动开火，你只需走位<br>
-      · 每 10 秒从上方落下 <b>左 / 右两张强化卡</b><br>
-      · 战机<b>撞到哪张就升级哪项</b>，错过则作废<br>
+      <span id="cardHint">· 每 10 秒从上方落下 <b>左 / 右两张强化卡</b><br>
+      · 战机<b>撞到哪张就升级哪项</b>，错过则作废<br></span>
+      <span id="rogueHint" style="display:none">      · <b>肉鸽模式</b>：同样每 10 秒落下强化卡<br>
+      · 击败 Boss 额外获得升级点（1 / 2 / 3…）<br>
+      · 按 <b>U</b> 或点「升级」花点数强化技能，逐级 1 / 3 / 5 / 7… 点<br>
+      · 技能等级与剩余点数<b>跨局继承</b><br></span>
       · 强化含弹道 / 射速 / 伤害 / <b>溅射 / 追踪 / 激光</b> 等 11 种<br>
       · 承受 3 次攻击后结算，敌人会越来越强<br>
       <span id="coreHint">· 受击判定仅为机身<b>深蓝色核心</b>（按 H 可显示）<br></span>
@@ -77,6 +97,7 @@ canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; 
     </div>
     <button class="btn" id="btnStart">开始游戏</button>
     <div class="record" id="startBest">最高分 000000</div>
+    <button class="text-btn" id="btnResetRogue" style="display:none">重置肉鸽继承进度</button>
   </div>
   <div class="overlay hidden" id="overScreen">
     <div class="title" style="font-size:24px;">战斗结束</div>
@@ -91,6 +112,12 @@ canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; 
     <div class="title" style="font-size:24px;">已暂停</div>
     <button class="btn" id="btnResume">继续战斗</button>
     <button class="btn" id="btnToMenu" style="font-size:12px;padding:7px 18px;">返回标题</button>
+  </div>
+  <div class="overlay hidden" id="shopScreen">
+    <div class="title" style="font-size:24px;">技能升级</div>
+    <div class="stat-line">可用升级点 <b id="shopPoints">0</b> · 击败 Boss 获得</div>
+    <div class="shop-grid" id="shopList"></div>
+    <button class="btn" id="btnShopClose">继续战斗</button>
   </div>
 </div>
 <script>
@@ -249,6 +276,9 @@ const DIFFS = {
     bossAimK: 1, bossAimStep: 0.16, bossAimCd: 0.85
   }
 };
+DIFFS.rogue = Object.assign({}, DIFFS.normal, { label: '肉鸽', rogue: true });
+const ROGUE_BOSS_POINTS = n => n;          // 第 n 个 Boss 给 n 点：1, 2, 3, 4...
+const ROGUE_UPGRADE_COST = lv => 1 + lv * 2; // 每项技能第 lv+1 级花费：1, 3, 5, 7...
 let difficulty = 'normal';
 let diff = DIFFS.normal;
 function syncDifficulty() {
@@ -256,6 +286,10 @@ function syncDifficulty() {
   const du = UPGRADES.find(u => u.id === 'damage');
   du.name = diff.damageName; du.desc = diff.damageDesc;
   du.weight = diff.damageWeight; du.apply = diff.applyDamage;
+  document.getElementById('cardHint').style.display = diff.rogue ? 'none' : '';
+  document.getElementById('rogueHint').style.display = diff.rogue ? '' : 'none';
+  document.getElementById('btnResetRogue').style.display = diff.rogue ? '' : 'none';
+  document.getElementById('btnShop').style.display = (diff.rogue && (state === 'playing' || state === 'paused')) ? '' : 'none';
 }
 
 const UPGRADES = [
@@ -274,11 +308,40 @@ const UPGRADES = [
 
 let state = 'menu';
 let player, bullets, ebullets, enemies, particles, floaters, cards, stars, lasers, rings;
-let elapsed, score, kills, upgradesTaken, spawnTimer, upgradeTimer, bossIndex, boss, shake, flash, bossWarn;
+let elapsed, score, kills, upgradesTaken, spawnTimer, upgradeTimer, bossIndex, boss, shake, flash, bossWarn, points;
 let levels = {};
-function bestKey() { return difficulty === 'eezz' ? 'pixel_strike_best_v1_eezz' : 'pixel_strike_best_v1'; }
+function bestKey() {
+  if (difficulty === 'eezz') return 'pixel_strike_best_v1_eezz';
+  if (difficulty === 'rogue') return 'pixel_strike_best_v1_rogue';
+  return 'pixel_strike_best_v1';
+}
 function loadBest() { try { return parseInt(localStorage.getItem(bestKey()) || '0', 10) || 0; } catch (e) { return 0; } }
 function saveBest(v) { try { localStorage.setItem(bestKey(), String(v)); } catch (e) {} }
+// 肉鸽模式的技能等级与剩余升级点跨局继承
+const ROGUE_META_KEY = 'pixel_strike_rogue_meta_v1';
+function loadRogueMeta() {
+  try {
+    const raw = localStorage.getItem(ROGUE_META_KEY);
+    if (!raw) return { levels: {}, points: 0 };
+    const obj = JSON.parse(raw);
+    return {
+      levels: obj && obj.levels && typeof obj.levels === 'object' ? obj.levels : {},
+      points: Math.max(0, parseInt(obj && obj.points, 10) || 0)
+    };
+  } catch (e) { return { levels: {}, points: 0 }; }
+}
+function saveRogueMeta() {
+  if (!diff.rogue) return;
+  try { localStorage.setItem(ROGUE_META_KEY, JSON.stringify({ levels, points })); } catch (e) {}
+}
+function applyLevelsToPlayer() {
+  for (const u of UPGRADES) {
+    const lv = Math.min(u.max, Math.max(0, parseInt(levels[u.id], 10) || 0));
+    if (lv === 0) delete levels[u.id];
+    else levels[u.id] = lv;
+    for (let i = 0; i < lv; i++) u.apply(player);
+  }
+}
 // 一次性迁移：原最高分归 eezz，普通模式最高分重置为 0
 (function migrateBestScore() {
   try {
@@ -351,9 +414,17 @@ function reset() {
     fireCd: 0, inv: 0, frame: 0
   };
   bullets = []; ebullets = []; enemies = []; particles = []; floaters = []; cards = []; lasers = []; rings = [];
-  elapsed = 0; score = 0; kills = 0; upgradesTaken = 0;
+  elapsed = 0; score = 0; kills = 0; upgradesTaken = 0; points = 0;
   spawnTimer = 1.0; upgradeTimer = 0; bossIndex = 0; boss = null;
-  shake = 0; flash = 0; bossWarn = 0; levels = {};
+  shake = 0; flash = 0; bossWarn = 0;
+  if (diff.rogue) {
+    const meta = loadRogueMeta();
+    levels = meta.levels;
+    points = meta.points;
+    applyLevelsToPlayer();
+  } else {
+    levels = {}; points = 0;
+  }
   makeStars();
 }
 function setState(s) {
@@ -361,13 +432,16 @@ function setState(s) {
   document.getElementById('startScreen').classList.toggle('hidden', s !== 'menu');
   document.getElementById('overScreen').classList.toggle('hidden', s !== 'over');
   document.getElementById('pauseScreen').classList.toggle('hidden', s !== 'paused');
+  document.getElementById('shopScreen').classList.toggle('hidden', s !== 'shop');
   document.getElementById('topbar').style.display = (s === 'playing' || s === 'paused') ? 'flex' : 'none';
+  document.getElementById('btnShop').style.display = (diff.rogue && (s === 'playing' || s === 'paused')) ? '' : 'none';
 }
 function startGame() {
   initAudio(); sfx.click(); reset(); setState('playing');
   document.getElementById('startBest').textContent = '最高分 ' + String(best).padStart(6, '0');
 }
 function gameOver() {
+  saveRogueMeta();
   sfx.explode(); setState('over');
   const isNew = score > best;
   if (isNew) {
@@ -380,6 +454,68 @@ function gameOver() {
   document.getElementById('overUps').textContent = String(upgradesTaken);
   document.getElementById('overDiff').textContent = '难度 ' + diff.label;
   document.getElementById('overBest').innerHTML = isNew ? '<span class="newrec">★ 新纪录！最高分 ' + best + '</span>' : '最高分 ' + best;
+}
+
+function renderShop() {
+  document.getElementById('shopPoints').textContent = String(points);
+  const list = document.getElementById('shopList');
+  list.innerHTML = '';
+  for (const u of UPGRADES) {
+    const lv = levels[u.id] || 0;
+    const maxed = lv >= u.max;
+    const cost = ROGUE_UPGRADE_COST(lv);
+    const can = !maxed && points >= cost;
+    const btn = document.createElement('button');
+    btn.className = 'shop-item ' + (maxed ? 'max' : can ? 'can' : 'no');
+    btn.dataset.id = u.id;
+    btn.innerHTML = '<span class="shop-name" style="color:' + u.color + '">' + u.name + '</span>'
+      + '<span class="shop-meta"><span>Lv ' + lv + '/' + u.max + '</span>'
+      + '<span class="shop-cost">' + (maxed ? '已满级' : cost + ' 点') + '</span></span>';
+    list.appendChild(btn);
+  }
+}
+function openShop() {
+  renderShop();
+  setState('shop');
+  sfx.upgrade();
+}
+function closeShop() {
+  if (state === 'shop') { sfx.click(); setState('playing'); }
+}
+function buyUpgrade(id) {
+  const u = UPGRADES.find(x => x.id === id);
+  if (!u) return;
+  const lv = levels[id] || 0;
+  if (lv >= u.max) return;
+  const cost = ROGUE_UPGRADE_COST(lv);
+  if (points < cost) return;
+  points -= cost;
+  u.apply(player);
+  levels[id] = lv + 1;
+  upgradesTaken++;
+  addParticles(player.x, player.y, u.color, 20, 130);
+  floater(player.x, player.y - 28, u.name + ' Lv' + (lv + 1), u.color);
+  sfx.upgrade();
+  saveRogueMeta();
+  renderShop();
+}
+function defeatBoss() {
+  score += 3000 + bossIndex * 1000; kills++;
+  addParticles(boss.x, boss.y, COL.upGold, 50, 200);
+  sfx.explode(); shake = 10;
+  ebullets = [];
+  if (player.shield < player.shieldMax) player.shield++;
+  if (diff.rogue) {
+    const gain = ROGUE_BOSS_POINTS(bossIndex);
+    points += gain;
+    saveRogueMeta();
+    floater(W / 2, boss.y, 'BOSS 击破！+' + gain + ' 升级点', COL.upGold);
+    boss = null; bossWarn = 3;
+    openShop();
+  } else {
+    floater(W / 2, boss.y, 'BOSS 击破！', COL.upGold);
+    boss = null; bossWarn = 3;
+  }
 }
 
 function addParticles(x, y, color, n, spd) {
@@ -565,15 +701,7 @@ function update(dt) {
       }
       if (boss && Math.abs(boss.x - lx) < l.w / 2 + boss.r && boss.y < player.y - 10) {
         boss.hp -= l.dmg; boss.flash = 0.05;
-        if (boss.hp <= 0) {
-          score += 3000 + bossIndex * 1000; kills++;
-          addParticles(boss.x, boss.y, COL.upGold, 50, 200);
-          sfx.explode(); shake = 10;
-          floater(W / 2, boss.y, 'BOSS 击破！', COL.upGold);
-          ebullets = [];
-          if (player.shield < player.shieldMax) player.shield++;
-          boss = null; bossWarn = 3;
-        }
+        if (boss.hp <= 0) defeatBoss();
       }
     }
   }
@@ -689,15 +817,7 @@ function update(dt) {
       addParticles(b.x, b.y, b.crit ? COL.pCrit : COL.pBullet, 5, 70);
       applySplash(b.x, b.y, b.dmg, b.splash, 'boss');
       boss.hp -= b.dmg; boss.flash = 0.06; sfx.hit();
-      if (boss.hp <= 0) {
-        score += 3000 + bossIndex * 1000; kills++;
-        addParticles(boss.x, boss.y, COL.upGold, 50, 200);
-        sfx.explode(); shake = 10;
-        floater(W / 2, boss.y, 'BOSS 击破！', COL.upGold);
-        ebullets = [];
-        if (player.shield < player.shieldMax) player.shield++;
-        boss = null; bossWarn = 3;
-      }
+      if (boss.hp <= 0) defeatBoss();
       if (b.pierce > 0) b.pierce--; else consumed = true;
     }
     if (consumed) bullets.splice(i, 1);
@@ -725,6 +845,7 @@ function update(dt) {
       addParticles(c.x, c.y, def.color, 26, 150);
       floater(c.x, c.y - 24, def.desc, def.color);
       sfx.upgrade();
+      saveRogueMeta();
       cards = [];
       break;
     }
@@ -769,6 +890,7 @@ function drawHud() {
   for (let i = 0; i < player.shieldMax; i++) {
     drawSprite(SPR.heart, { X: i < player.shield ? '#ff5d73' : '#24354a' }, 18 + i * 19, 34, 2);
   }
+  if (diff.rogue) drawPixelText('升级点 ' + points + ' · U 技能', 158, 27, 10, COL.upGold);
   const left = Math.max(0, 10 - upgradeTimer);
   const barW = 226, bx = 124, by = 39;
   ctx.fillStyle = '#13253a'; ctx.fillRect(bx, by, barW, 10);
@@ -951,8 +1073,13 @@ window.addEventListener('keydown', e => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   keys[e.code] = true;
   if (e.code === 'KeyP' || e.code === 'Escape') {
-    if (state === 'playing') setState('paused');
+    if (state === 'shop') closeShop();
+    else if (state === 'playing') setState('paused');
     else if (state === 'paused') setState('playing');
+  }
+  if (e.code === 'KeyU') {
+    if (state === 'playing' && diff.rogue) openShop();
+    else if (state === 'shop') closeShop();
   }
   if (e.code === 'Enter' && state === 'menu') startGame();
   if (e.code === 'Enter' && state === 'over') startGame();
@@ -975,14 +1102,37 @@ document.getElementById('btnStart').addEventListener('click', startGame);
 document.getElementById('btnRestart').addEventListener('click', startGame);
 document.getElementById('btnResume').addEventListener('click', () => { sfx.click(); setState('playing'); });
 document.getElementById('btnToMenu').addEventListener('click', () => { sfx.click(); setState('menu'); });
+document.getElementById('btnShop').addEventListener('click', () => { sfx.click(); if (state === 'playing' && diff.rogue) openShop(); });
+document.getElementById('btnShopClose').addEventListener('click', closeShop);
+document.getElementById('shopList').addEventListener('click', e => {
+  const item = e.target.closest ? e.target.closest('.shop-item') : null;
+  if (item && item.dataset.id) buyUpgrade(item.dataset.id);
+});
+let rogueResetArmed = false;
+document.getElementById('btnResetRogue').addEventListener('click', () => {
+  const btn = document.getElementById('btnResetRogue');
+  if (!rogueResetArmed) {
+    rogueResetArmed = true;
+    btn.textContent = '再点一次确认清空继承进度';
+    return;
+  }
+  rogueResetArmed = false;
+  btn.textContent = '重置肉鸽继承进度';
+  try { localStorage.removeItem(ROGUE_META_KEY); } catch (e) {}
+  reset();
+  sfx.click();
+});
 
 const diffBtns = Array.from(document.getElementById('diffRow').children);
 diffBtns.forEach(btn => {
   btn.addEventListener('click', () => {
     initAudio(); sfx.click();
+    rogueResetArmed = false;
+    document.getElementById('btnResetRogue').textContent = '重置肉鸽继承进度';
     difficulty = btn.dataset.diff;
     diffBtns.forEach(b => b.classList.toggle('active', b === btn));
     syncDifficulty();
+    reset();
     best = loadBest();
     document.getElementById('startBest').textContent = '最高分 ' + String(best).padStart(6, '0');
   });
